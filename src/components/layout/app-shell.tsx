@@ -23,6 +23,8 @@ import {
   LogOut,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RotateCcw,
   Search,
@@ -59,7 +61,42 @@ const NAV_ITEMS = [
 
 const NAV_STORAGE_KEY = "cat2027_nav_order";
 const NAV_CHANGE_EVENT = "cat2027-nav-order-change";
+const SIDEBAR_STORAGE_KEY = "cat2027_sidebar_collapsed";
+const SIDEBAR_CHANGE_EVENT = "cat2027-sidebar-collapsed-change";
 const DEFAULT_ORDER_JSON = JSON.stringify(NAV_ITEMS.map((i) => i.href));
+
+function subscribeSidebarCollapsed(callback: () => void) {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === SIDEBAR_STORAGE_KEY) callback();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(SIDEBAR_CHANGE_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(SIDEBAR_CHANGE_EVENT, callback);
+  };
+}
+
+function getSidebarCollapsedSnapshot(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function getSidebarCollapsedServerSnapshot(): boolean {
+  return false;
+}
+
+function setSidebarCollapsedStorage(collapsed: boolean) {
+  try {
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, String(collapsed));
+    window.dispatchEvent(new Event(SIDEBAR_CHANGE_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function subscribeNavOrder(callback: () => void) {
   const onStorage = (e: StorageEvent) => {
@@ -113,6 +150,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     getNavOrderSnapshot,
     getNavOrderServerSnapshot
   );
+
+  const sidebarCollapsed = useSyncExternalStore(
+    subscribeSidebarCollapsed,
+    getSidebarCollapsedSnapshot,
+    getSidebarCollapsedServerSnapshot
+  );
+
+  function toggleDesktopSidebar() {
+    setSidebarCollapsedStorage(!sidebarCollapsed);
+  }
 
   const orderedNavItems = useMemo(() => {
     let parsed: string[] = [];
@@ -177,6 +224,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarCollapsedStorage(!getSidebarCollapsedSnapshot());
       }
     }
     window.addEventListener("keydown", handleKey);
@@ -392,8 +442,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen bg-background text-foreground">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-60 lg:shrink-0 lg:flex-col border-r border-border bg-card sticky top-0 h-screen">
-        {sidebarContent}
+      <aside
+        className={cn(
+          "hidden lg:flex lg:shrink-0 lg:flex-col bg-card sticky top-0 h-screen transition-all duration-200 ease-in-out overflow-hidden",
+          sidebarCollapsed
+            ? "lg:w-0 border-r-0"
+            : "lg:w-60 border-r border-border"
+        )}
+      >
+        <div className="w-60 h-full flex flex-col">{sidebarContent}</div>
       </aside>
 
       {/* Mobile Drawer */}
@@ -429,6 +486,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Menu className="h-5 w-5" />
             </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hidden lg:inline-flex h-8 w-8"
+              onClick={toggleDesktopSidebar}
+              title={
+                sidebarCollapsed
+                  ? "Open sidebar (Ctrl+B)"
+                  : "Close sidebar for more space (Ctrl+B)"
+              }
+              aria-label={
+                sidebarCollapsed ? "Open sidebar" : "Close sidebar"
+              }
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </Button>
+            {sidebarCollapsed && (
+              <Link
+                href="/"
+                className="hidden lg:flex items-center gap-2 pr-2 border-r border-border"
+              >
+                <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
+                  <Compass className="h-3.5 w-3.5" />
+                </div>
+                <span className="text-xs font-bold tracking-wider">
+                  CAT 2027
+                </span>
+              </Link>
+            )}
             <button
               onClick={() => setSearchOpen(true)}
               className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors w-48 sm:w-72 cursor-pointer"
