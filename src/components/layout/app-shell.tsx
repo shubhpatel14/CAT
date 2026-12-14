@@ -1,18 +1,23 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   BarChart3,
   BookOpen,
   Calendar,
   CalendarRange,
+  Check,
   Clock,
   Compass,
   FileText,
+  GripVertical,
   LayoutDashboard,
   Library,
   LogOut,
@@ -24,8 +29,10 @@ import {
   Settings,
   Sun,
   Target,
+  Undo2,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useCommandCenter } from "@/components/providers/command-center-provider";
 import { Button } from "@/components/ui/button";
@@ -50,6 +57,43 @@ const NAV_ITEMS = [
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
+const NAV_STORAGE_KEY = "cat2027_nav_order";
+const NAV_CHANGE_EVENT = "cat2027-nav-order-change";
+const DEFAULT_ORDER_JSON = JSON.stringify(NAV_ITEMS.map((i) => i.href));
+
+function subscribeNavOrder(callback: () => void) {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === NAV_STORAGE_KEY) callback();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(NAV_CHANGE_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(NAV_CHANGE_EVENT, callback);
+  };
+}
+
+function getNavOrderSnapshot(): string {
+  try {
+    return localStorage.getItem(NAV_STORAGE_KEY) || DEFAULT_ORDER_JSON;
+  } catch {
+    return DEFAULT_ORDER_JSON;
+  }
+}
+
+function getNavOrderServerSnapshot(): string {
+  return DEFAULT_ORDER_JSON;
+}
+
+function saveNavOrder(hrefs: string[]) {
+  try {
+    localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(hrefs));
+    window.dispatchEvent(new Event(NAV_CHANGE_EVENT));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -60,6 +104,73 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [reordering, setReordering] = useState(false);
+  const [draggedHref, setDraggedHref] = useState<string | null>(null);
+  const [dragOverHref, setDragOverHref] = useState<string | null>(null);
+
+  const navOrderJson = useSyncExternalStore(
+    subscribeNavOrder,
+    getNavOrderSnapshot,
+    getNavOrderServerSnapshot
+  );
+
+  const orderedNavItems = useMemo(() => {
+    let parsed: string[] = [];
+    try {
+      const raw = JSON.parse(navOrderJson);
+      if (Array.isArray(raw)) {
+        parsed = raw.filter((v): v is string => typeof v === "string");
+      }
+    } catch {
+      parsed = [];
+    }
+    const byHref = new Map<string, (typeof NAV_ITEMS)[number]>(
+      NAV_ITEMS.map((item) => [item.href, item])
+    );
+    const result: Array<(typeof NAV_ITEMS)[number]> = [];
+    const seen = new Set<string>();
+    for (const href of parsed) {
+      const found = byHref.get(href);
+      if (found && !seen.has(href)) {
+        result.push(found);
+        seen.add(href);
+      }
+    }
+    for (const item of NAV_ITEMS) {
+      if (!seen.has(item.href)) {
+        result.push(item);
+      }
+    }
+    return result;
+  }, [navOrderJson]);
+
+  const isCustomOrder =
+    JSON.stringify(orderedNavItems.map((i) => i.href)) !== DEFAULT_ORDER_JSON;
+
+  function moveNavItem(fromHref: string, toHref: string) {
+    if (fromHref === toHref) return;
+    const list: string[] = orderedNavItems.map((i) => i.href);
+    const fromIdx = list.indexOf(fromHref);
+    const toIdx = list.indexOf(toHref);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = list.splice(fromIdx, 1);
+    list.splice(toIdx, 0, moved);
+    saveNavOrder(list);
+  }
+
+  function stepNavItem(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= orderedNavItems.length) return;
+    const list: string[] = orderedNavItems.map((i) => i.href);
+    const [moved] = list.splice(index, 1);
+    list.splice(target, 0, moved);
+    saveNavOrder(list);
+  }
+
+  function resetNavOrder() {
+    saveNavOrder(NAV_ITEMS.map((i) => i.href));
+    toast.success("Sidebar menu order reset to default");
+  }
 
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
@@ -82,42 +193,164 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
-      <div className="flex h-14 items-center gap-2.5 border-b border-border px-4">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-          <Compass className="h-4 w-4" />
+      <div className="flex h-14 items-center justify-between gap-2 border-b border-border px-4">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Compass className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-bold tracking-wider">
+              CAT 2027
+            </p>
+            <p className="truncate text-[10px] text-muted-foreground">
+              COMMAND CENTER
+            </p>
+          </div>
         </div>
-        <div className="min-w-0">
-          <p className="truncate text-xs font-bold tracking-wider">
-            CAT 2027
-          </p>
-          <p className="truncate text-[10px] text-muted-foreground">
-            COMMAND CENTER
-          </p>
+        <div className="flex items-center gap-1 shrink-0">
+          {reordering && isCustomOrder && (
+            <button
+              type="button"
+              onClick={resetNavOrder}
+              title="Reset menu order"
+              aria-label="Reset menu order"
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setReordering((v) => !v)}
+            title={reordering ? "Finish shuffling menu" : "Shuffle / reorder menu"}
+            aria-label={reordering ? "Finish shuffling menu" : "Shuffle / reorder menu"}
+            className={cn(
+              "rounded-md p-1.5 transition-colors cursor-pointer",
+              reordering
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            )}
+          >
+            {reordering ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <ArrowUpDown className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
       </div>
 
+      {reordering && (
+        <div className="flex items-center justify-between border-b border-border bg-primary/5 px-3 py-1.5 text-[11px] text-primary">
+          <span>Drag items or use arrows</span>
+          {isCustomOrder && (
+            <button
+              type="button"
+              onClick={resetNavOrder}
+              className="font-medium underline cursor-pointer"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      )}
+
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-3">
-        {NAV_ITEMS.map((item) => {
+        {orderedNavItems.map((item, idx) => {
           const Icon = item.icon;
           const active =
             item.href === "/"
               ? pathname === "/"
               : pathname.startsWith(item.href);
+          const isDragOver = dragOverHref === item.href && draggedHref !== item.href;
+
           return (
-            <Link
+            <div
               key={item.href}
-              href={item.href}
-              onClick={() => setMobileOpen(false)}
+              draggable
+              onDragStart={(e) => {
+                setDraggedHref(item.href);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", item.href);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (dragOverHref !== item.href) setDragOverHref(item.href);
+              }}
+              onDragLeave={() => {
+                if (dragOverHref === item.href) setDragOverHref(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const sourceHref =
+                  draggedHref || e.dataTransfer.getData("text/plain");
+                if (sourceHref) moveNavItem(sourceHref, item.href);
+                setDraggedHref(null);
+                setDragOverHref(null);
+              }}
+              onDragEnd={() => {
+                setDraggedHref(null);
+                setDragOverHref(null);
+              }}
               className={cn(
-                "flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
-                active
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                "group flex items-center gap-1 rounded-lg transition-all",
+                isDragOver && "border-t-2 border-primary pt-0.5",
+                draggedHref === item.href && "opacity-45"
               )}
             >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span className="truncate">{item.label}</span>
-            </Link>
+              <Link
+                href={item.href}
+                onClick={(e) => {
+                  if (reordering) {
+                    e.preventDefault();
+                    return;
+                  }
+                  setMobileOpen(false);
+                }}
+                className={cn(
+                  "flex flex-1 min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors",
+                  active
+                    ? "bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                  reordering && "cursor-grab active:cursor-grabbing"
+                )}
+              >
+                <GripVertical
+                  className={cn(
+                    "h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-opacity",
+                    reordering
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-70"
+                  )}
+                />
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </Link>
+
+              {reordering && (
+                <div className="flex items-center pr-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => stepNavItem(idx, -1)}
+                    aria-label={`Move ${item.label} up`}
+                    className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30 cursor-pointer"
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === orderedNavItems.length - 1}
+                    onClick={() => stepNavItem(idx, 1)}
+                    aria-label={`Move ${item.label} down`}
+                    className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30 cursor-pointer"
+                  >
+                    <ArrowDown className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </div>
           );
         })}
       </nav>
